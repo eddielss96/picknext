@@ -1,5 +1,5 @@
 // 座位表圖片自動辨識（best-effort，辨識後一定要人工校正）
-// 依賴全域 window.Tesseract（於 index.html 以 <script> 從 CDN 載入）
+// 依賴全域 window.Tesseract（選照片時才由 loadTesseract 從 CDN 載入，點名時完全不需要網路）
 //
 // 演算法：
 // 0. 前處理：把圖片畫到 canvas 上轉灰階＋加強對比，解析度太小時放大，減少座位表格線／色塊底色干擾辨識。
@@ -20,6 +20,34 @@
 const NON_NAME_LABELS = new Set(["門", "講台", "台", "黑板", "投影"]);
 const TA_LABELS = new Set(["TA", "T A", "TA助教", "助教"]);
 const MIN_WIDTH_FOR_OCR = 1800; // 原始圖片寬度小於這個值就放大，給 OCR 更多像素可用
+
+const TESSERACT_URLS = [
+  "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js",
+  "https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js",
+];
+let loading = null;
+
+// CDN 有時不穩，依序嘗試；全部失敗時清掉狀態，下次可以重試
+export function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve();
+  if (!loading) {
+    loading = TESSERACT_URLS.reduce((prev, url) => prev.catch(() => loadScript(url)), Promise.reject()).catch((e) => {
+      loading = null;
+      throw e;
+    });
+  }
+  return loading;
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error("OCR 引擎載入失敗"));
+    document.head.appendChild(s);
+  });
+}
 
 export async function recognizeSeatingImage(imageSource, { onProgress, sessionBoundaries } = {}) {
   if (!window.Tesseract) {

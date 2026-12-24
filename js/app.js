@@ -1,740 +1,678 @@
-import { loadState, saveState, exportStateToFile, importStateFromObject, newSeatId, normalizeRoster } from "./storage.js";
-import { recognizeSeatingImage } from "./ocr.js";
-import { flattenSeats, getRecommendation, pickSuggested } from "./recommend.js";
-import { nameToRubyHtml } from "./zhuyin.js";
-import { applyRosterToSeating, parseRosterText, rosterToText, findClosestRosterEntry } from "./roster.js";
+import { loadState, saveState, exportStateToFile, importStateFromObject, newSeatId, normalizeRoster, normalizeSeating } from "./storage.js";
+import { loadTesseract, recognizeSeatingImage } from "./ocr.js";
+import { flattenSeats, getCandidates, pickRandom } from "./recommend.js";
+import { nameToZhuyinChars } from "./zhuyin.js";
+import { parseRosterText, rosterToText } from "./roster.js";
+import { prepareSeating, findIssues, rankUnseated, relinkLog, syncGenders, finishSeating } from "./seating.js";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 let state = loadState();
-let draftSeating = cloneSeating(state.seating);
-let selectedImageFile = null;
-let lastSuggested = null; // 記住目前畫面上顯示的建議人選（讓「就是他」按鈕知道要記錄誰）
-let tesseractReady = false;
+let undoStack = []; // 每次記錄前的 [callLog, picks]，一次「點這位」可能記兩筆，復原時要一起退回
+let selectedSeat = null; // 編輯中選到的座位 id
+let selectedSession = null; // 編輯中選到的區塊 index
+let shownName = null;
 
-function cloneSeating(seating) {
-  return JSON.parse(JSON.stringify(seating || { sessions: [] }));
+const editing = () => !!state.editBackup;
+const sessions = () => state.seating.sessions;
+
+// ---------------- 點名 ----------------
+
+const isCalled = (id) => state.callLog.some((c) => c.seatId === id);
+const mySeat = () => flattenSeats(state.seating).find((s) => s.name === state.me && !s.exclude);
+
+function currentView() {
+  const me = mySeat();
+  return state.view === "me" && me && !isCalled(me.id) ? "me" : "next";
 }
 
-// ---------------- 初始化 ----------------
+const candidates = () => getCandidates(state.seating, state.callLog, currentView() === "me" ? mySeat().id : null);
 
-document.addEventListener("DOMContentLoaded", async () => {
-  wireTabs();
-  wireSetupTab();
-  wireRollcallTab();
-  wireSettingsTab();
-  wireOcrEngineStatus();
+// 建議人選一旦決定就不變，直到按「換一位」或那個人不能點了
+function currentPick(cands) {
+  const view = currentView();
+  let pick = cands.list.find((s) => s.id === state.picks[view]);
+  if (!pick) {
+    pick = pickRandom(cands.list);
+    state.picks[view] = pick ? pick.id : null;
+  }
+  return pick;
+}
 
-  await ensureDefaultRoster();
-  wireRosterUI();
+function rememberForUndo() {
+  undoStack.push(JSON.stringify([state.callLog, state.picks]));
+}
 
-  renderSeatEditor();
-  renderSettings();
-  renderRollcall();
+function record(...seatIds) {
+  rememberForUndo();
+  const me = mySeat();
+  const flat = flattenSeats(state.seating);
+  for (const id of seatIds) {
+    const seat = flat.find((s) => s.id === id);
+    if (!seat || isCalled(id)) continue;
+    // 剛輪到我：原本備好的人選直接延續
+    if (me && id === me.id) state.picks.next = state.picks.me;
+    state.callLog.push({ seatId: id, name: seat.name, gender: seat.gender, sessionId: seat.sessionId, ts: Date.now() });
+  }
+  render();
+}
+
+function undo() {
+  if (undoStack.length) [state.callLog, state.picks] = JSON.parse(undoStack.pop());
+  else state.callLog.pop();
+  render();
+}
+
+function newRound() {
+  rememberForUndo();
+  state.callLog = [];
+  state.picks = {};
+  render();
+}
+
+function swapPick() {
+  const view = currentView();
+  state.picks[view] = pickRandom(candidates().list.filter((s) => s.id !== state.picks[view])).id;
+  render();
+}
+
+// ---------------- 編輯座位 ----------------
+
+const issues = () => findIssues(state.seating, state.roster);
+
+function locate(id) {
+  for (const session of sessions()) {
+    for (const row of session.rows) {
+      const i = row.findIndex((s) => s && s.id === id);
+      if (i >= 0) return { row, i, seat: row[i], session };
+    }
+  }
+  return null;
+}
+
+function startEdit(newSeating) {
+  state.editBackup = JSON.parse(JSON.stringify({ seating: state.seating, callLog: state.callLog }));
+  if (newSeating) state.seating = normalizeSeating(newSeating);
+  if (!sessions().length) {
+    state.seating.sessions = ["左側", "中間", "右側"].map((label) => ({ id: newSeatId(), label, rows: [[]] }));
+  }
+  select();
+}
+
+function endEdit(keep) {
+  if (keep) {
+    finishSeating(state.seating);
+    state.callLog = relinkLog(state.seating, state.callLog);
+  } else {
+    Object.assign(state, state.editBackup);
+  }
+  closePhoto();
+  state.editBackup = null;
+  state.picks = {};
+  undoStack = [];
+  selectedSeat = selectedSession = null;
+  render();
+}
+
+function select(seatId = null, sessionIdx = null) {
+  const left = selectedSeat && locate(selectedSeat);
+  if (left && !left.seat.name && selectedSeat !== seatId) {
+    // 沒填就離開：空位還原，新增的格子收掉
+    if (left.seat.gap) left.row[left.i] = null;
+    else left.row.splice(left.i, 1);
+  }
+  selectedSeat = seatId;
+  selectedSession = sessionIdx;
+  render();
+}
+
+function confirmSeat() {
+  const hit = locate(selectedSeat);
+  if (hit) delete hit.seat.check;
+  const next = issues().find((s) => s.id !== selectedSeat && s.name);
+  select(next ? next.id : null);
+}
+
+function setSeatName(seat, name) {
+  seat.name = name;
+  const known = state.roster.find((r) => r.name === name);
+  if (known && known.gender) seat.gender = known.gender;
+}
+
+function addSeat(sessionIdx, rowIdx, i) {
+  const row = sessions()[sessionIdx].rows[rowIdx];
+  const seat = { id: newSeatId(), name: "", gender: "", exclude: false };
+  if (i < row.length) seat.gap = true;
+  row[i] = seat;
+  select(seat.id);
+}
+
+// ---------------- 畫面 ----------------
+
+function render() {
+  const focusKey = keyOf(document.activeElement);
+  const cands = editing() ? { list: [] } : candidates();
+  const pick = editing() ? null : currentPick(cands);
+  saveState(state);
+
+  $("callCount").textContent = state.callLog.length || "";
+  $("btnLog").hidden = $("btnSettings").hidden = editing();
+  $("btnCancelEdit").hidden = $("btnFinishEdit").hidden = !editing();
+  $("btnViewPhoto").hidden = !editing() || !photoUrl;
+
+  renderMap(cands, pick);
+  if (editing()) renderEditPanel();
+  else renderPanel(cands, pick);
+  if (focusKey) document.querySelector(focusKey)?.focus({ preventScroll: true });
+}
+
+// 重畫後把鍵盤焦點放回同一個按鈕
+function keyOf(el) {
+  if (!el || el === document.body) return null;
+  if (el.id) return `#${el.id}`;
+  for (const k of ["seat", "add", "session", "view", "gender"]) {
+    if (el.dataset?.[k] !== undefined) return `[data-${k}="${CSS.escape(el.dataset[k])}"]`;
+  }
+  return null;
+}
+
+const seatText = (name) => (Array.from(name).length > 4 ? `<span class="long">${esc(name)}</span>` : esc(name));
+
+function renderMap(cands, pick) {
+  const map = $("map");
+  const edit = editing();
+  if (!edit && !flattenSeats(state.seating).length) return renderGhostMap(map);
+  map.classList.remove("ghost-map");
+
+  const list = sessions();
+  const width = (s) => Math.max(1, ...s.rows.map((r) => r.length + (edit ? 1 : 0)));
+  setSize(map, list.map(width), list.map((s) => (edit ? s.rows : s.rows.filter((r) => r.length)).length + (edit ? 1 : 0)), Math.max(1, ...list.map((s) => s.rows.length)));
+  const cols = Math.max(...list.map(width));
+
+  const canCall = new Set(cands.list.map((s) => s.id));
+  const lastId = state.callLog.at(-1)?.seatId;
+  const issueIds = new Set(edit ? issues().map((s) => s.id) : []);
+
+  map.innerHTML = list
+    .map((session, si) => {
+      const last = session.rows.filter((r) => r.length).at(-1)?.length || 0;
+      const label = edit
+        ? `<button class="session-label ${si === selectedSession ? "selected" : ""}" data-session="${si}">${esc(session.label || "未命名")}</button>`
+        : `<div class="session-label">${esc(session.label)}</div>`;
+      const rows = session.rows.map((row, ri) => {
+        const cells = row.map((seat, i) => {
+          if (!seat) return edit ? addButton(si, ri, i) : `<div class="seat"></div>`;
+          return edit ? editSeat(seat, issueIds) : callSeat(seat, { canCall, pick, lastId });
+        });
+        if (edit) cells.push(addButton(si, ri, row.length));
+        return `<div class="row">${cells.join("")}</div>`;
+      });
+      const top = edit || cols - last < 2;
+      return `<div class="session ${top ? "label-top" : ""}" style="--last:${last}">${top ? label : ""}${rows.join("")}${top ? "" : label}</div>`;
+    })
+    .join("");
+}
+
+function setSize(map, widths, rowCounts, deep) {
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  map.style.setProperty("--cols", Math.max(8, ...widths));
+  map.style.setProperty("--total", Math.max(18, sum(widths)));
+  map.style.setProperty("--rows", Math.max(1, sum(rowCounts)));
+  map.style.setProperty("--deep", Math.max(4, deep));
+}
+
+function renderGhostMap(map) {
+  map.classList.add("ghost-map");
+  setSize(map, [6, 6, 6], [4, 4, 4], 4);
+  const block = [6, 5, 3, 2].map((n) => `<div class="row">${`<div class="seat"><div></div></div>`.repeat(n)}</div>`).join("");
+  map.innerHTML = `<div class="session" aria-hidden="true">${block}</div>`.repeat(3);
+}
+
+const addButton = (si, ri, i) =>
+  `<div class="seat"><button class="add" data-add="${si},${ri},${i}" aria-label="新增座位">＋</button></div>`;
+
+function editSeat(seat, issueIds) {
+  const cls = seat.id === selectedSeat ? "selected" : issueIds.has(seat.id) ? "can" : seat.exclude ? "out" : "";
+  return `<div class="seat"><button class="${cls}" data-seat="${esc(seat.id)}">${seatText(seat.name || "？")}</button></div>`;
+}
+
+function callSeat(seat, { canCall, pick, lastId }) {
+  if (seat.exclude || !seat.name) return `<div class="seat"><div class="out">${seatText(seat.name)}</div></div>`;
+  const done = isCalled(seat.id);
+  const me = seat.name === state.me;
+  const cls = [
+    done ? "done" : seat.id === pick?.id ? "pick" : canCall.has(seat.id) ? "can" : "",
+    seat.id === lastId ? "last" : "",
+    me ? "me" : "",
+  ].join(" ");
+  const label = seat.name + (me ? "（我）" : "") + (done ? "，已點過" : canCall.has(seat.id) ? "，可以點" : "");
+  return `<div class="seat"><button class="${cls}" data-seat="${esc(seat.id)}" ${done ? "disabled" : ""} aria-label="${esc(label)}">${me ? "我" : seatText(seat.name)}</button></div>`;
+}
+
+function nameHtml(name) {
+  if (!/^[\u3400-\u9fff]{1,6}$/.test(name)) return `<h2 class="plain-name">${esc(name)}</h2>`;
+  const zhuyin = nameToZhuyinChars(name);
+  return Array.from(name)
+    .map((ch, i) => {
+      const tone = (zhuyin[i] || "").match(/[ˊˇˋ˙]/)?.[0];
+      const symbols = Array.from((zhuyin[i] || "").replace(/[ˊˇˋ˙]/g, ""));
+      return `<div class="char"><b>${ch}</b><div class="zhuyin"><span>${symbols.map((s) => `<i>${s}</i>`).join("")}${
+        tone ? `<em class="${tone === "˙" ? "light" : ""}">${tone}</em>` : ""
+      }</span></div></div>`;
+    })
+    .join("");
+}
+
+function renderPanel(cands, pick) {
+  const panel = $("panel");
+  if (!flattenSeats(state.seating).some((s) => !s.exclude)) {
+    panel.innerHTML = `<div class="edit"><h2>還沒有座位表</h2>
+      <button class="btn go" id="btnFirstUpload">上傳照片</button>
+      <button class="btn" id="btnSample">套用範例資料</button></div>`;
+    shownName = null;
+    return;
+  }
+
+  const view = currentView();
+  const me = mySeat();
+  const last = state.callLog.at(-1);
+  const top = `<div class="panel-top">${
+    me && !isCalled(me.id)
+      ? `<div class="seg"><button data-view="me" aria-pressed="${view === "me"}">輪到我</button><button data-view="next" aria-pressed="${view === "next"}">下一位</button></div>`
+      : "<span></span>"
+  }<button class="undo" id="btnUndo" ${last || undoStack.length ? "" : "disabled"}>復原 ${esc(last ? (last.name === state.me ? "我" : last.name) : "")}</button></div>`;
+
+  if (!pick) {
+    panel.innerHTML = `${top}<h2>全班都點過了</h2><button class="btn go" id="btnRestart">開始新一輪</button>`;
+    shownName = null;
+    return;
+  }
+
+  const changed = shownName && shownName !== pick.name;
+  if (shownName !== pick.name) $("announce").textContent = `建議點 ${pick.name}`;
+  shownName = pick.name;
+  panel.innerHTML = `${top}
+    <div class="name ${changed ? "pop" : ""}" style="--n:${Array.from(pick.name).length}" role="img" aria-label="${esc(pick.name)}">${nameHtml(pick.name)}</div>
+    ${cands.note ? `<p class="note">${cands.note}</p>` : ""}
+    <div class="actions"><button id="btnSwap" ${cands.list.length < 2 ? "disabled" : ""}>換一位</button><button class="go" id="btnCall">點這位</button></div>`;
+}
+
+function renderEditPanel() {
+  const panel = $("panel");
+  const open = issues();
+  const seat = selectedSeat && locate(selectedSeat)?.seat;
+  const session = selectedSession !== null && sessions()[selectedSession];
+
+  if (session) {
+    panel.innerHTML = `<div class="edit">
+      <input id="sessionName" value="${esc(session.label)}" placeholder="區塊名稱" aria-label="區塊名稱" autocomplete="off" />
+      <div class="actions three"><button id="btnDelSession">刪除這區</button><button id="btnAddRow">新增一排</button><button class="go" id="btnSessionOk">好了</button></div></div>`;
+  } else if (seat) {
+    const more = open.some((s) => s.id !== seat.id && s.name);
+    panel.innerHTML = `<div class="edit"><div class="edit-fields">
+      <input id="seatName" value="${esc(seat.name)}" placeholder="姓名" aria-label="姓名" autocomplete="off" />
+      <div class="seg">${["女", "男"].map((g) => `<button data-gender="${g}" aria-pressed="${seat.gender === g}">${g}</button>`).join("")}</div></div>
+      <div class="chips" id="nameChips">${chipsHtml(seat.name)}</div>
+      <div class="actions three"><button id="btnDelSeat">移除</button><button id="btnExclude" aria-pressed="${!!seat.exclude}">不點名</button><button class="go" id="btnSeatOk">${more ? "下一個" : "好了"}</button></div></div>`;
+  } else {
+    panel.innerHTML = `<div class="edit"><h2>${open.length ? `${open.length} 個座位要確認` : "點座位就能修改"}</h2>
+      <div class="actions"><button id="btnAddSession">新增一區</button>${
+        open.length ? `<button class="go" id="btnReview">開始確認</button>` : `<button class="go" id="btnDone">完成</button>`
+      }</div></div>`;
+  }
+}
+
+const chipsHtml = (name) =>
+  rankUnseated(state.seating, state.roster, name)
+    .slice(0, 12)
+    .map((r) => `<button data-name="${esc(r.name)}">${esc(r.name)}</button>`)
+    .join("");
+
+// ---------------- 事件：座位表與面板 ----------------
+
+// 會丟掉資料的按鈕：第一次按改成確認文字，再按一次才執行
+function confirmTap(btn, text, action) {
+  if (btn.dataset.armed) return action();
+  const original = btn.textContent;
+  btn.dataset.armed = "1";
+  btn.textContent = text;
+  setTimeout(() => {
+    delete btn.dataset.armed;
+    btn.textContent = original;
+  }, 4000);
+}
+
+$("map").addEventListener("click", (e) => {
+  const data = e.target.closest("button")?.dataset;
+  if (!data) return;
+  if (data.seat) editing() ? select(data.seat) : record(data.seat);
+  if (data.session) select(null, Number(data.session));
+  if (data.add) {
+    addSeat(...data.add.split(",").map(Number));
+    if (matchMedia("(pointer: fine)").matches) $("seatName")?.focus();
+  }
 });
 
-// 內建預設名冊：全新瀏覽器（localStorage 還沒有名冊資料時）自動帶入班級固定名單，
-// 不用每次都手動貼一次。之後使用者若自行編輯／清空名冊，就不會再被這裡覆蓋。
+const panelActions = {
+  btnUndo: undo,
+  btnSwap: swapPick,
+  btnRestart: newRound,
+  btnCall() {
+    const view = currentView();
+    view === "me" ? record(mySeat().id, state.picks.me) : record(state.picks.next);
+  },
+  btnFirstUpload: () => $("imageInput").click(),
+  btnSample: loadSample,
+  btnReview: () => select(issues()[0].id),
+  btnDone: () => endEdit(true),
+  btnSeatOk: confirmSeat,
+  btnDelSeat() {
+    const { row, i, session } = locate(selectedSeat);
+    row.splice(i, 1);
+    if (!row.length) session.rows.splice(session.rows.indexOf(row), 1);
+    selectedSeat = null;
+    const next = issues().find((s) => s.name);
+    select(next ? next.id : null);
+  },
+  btnExclude() {
+    const { seat } = locate(selectedSeat);
+    seat.exclude = !seat.exclude;
+    render();
+  },
+  btnAddSession() {
+    sessions().push({ id: newSeatId(), label: `新區塊 ${sessions().length + 1}`, rows: [[]] });
+    select(null, sessions().length - 1);
+  },
+  btnAddRow() {
+    sessions()[selectedSession].rows.push([]);
+    render();
+  },
+  btnDelSession(btn) {
+    confirmTap(btn, "確定刪除？", () => {
+      sessions().splice(selectedSession, 1);
+      select();
+    });
+  },
+  btnSessionOk: () => select(),
+};
+
+$("panel").addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  const { view, gender, name } = btn.dataset;
+  if (view) {
+    state.view = view;
+    render();
+  } else if (gender) {
+    locate(selectedSeat).seat.gender = gender;
+    render();
+  } else if (name) {
+    setSeatName(locate(selectedSeat).seat, name);
+    // 名冊裡有性別就算確認完，直接跳下一個；沒有的話留在原地補性別
+    locate(selectedSeat).seat.gender ? confirmSeat() : render();
+  } else {
+    panelActions[btn.id]?.(btn);
+  }
+});
+
+$("panel").addEventListener("input", (e) => {
+  if (e.target.id === "sessionName") {
+    sessions()[selectedSession].label = e.target.value;
+    document.querySelector(`[data-session="${selectedSession}"]`).textContent = e.target.value || "未命名";
+  }
+  if (e.target.id === "seatName") {
+    const { seat } = locate(selectedSeat);
+    setSeatName(seat, e.target.value.trim());
+    // 只更新受影響的部分，不重畫輸入框（注音輸入法組字中重畫會中斷輸入）
+    $("nameChips").innerHTML = chipsHtml(seat.name);
+    document.querySelectorAll("[data-gender]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.gender === seat.gender));
+    document.querySelector(`[data-seat="${CSS.escape(seat.id)}"]`).innerHTML = seatText(seat.name || "？");
+  }
+  saveState(state);
+});
+
+$("panel").addEventListener("keydown", (e) => {
+  // isComposing：注音選字時按的 Enter 不算
+  if (e.key !== "Enter" || e.isComposing || e.target.tagName !== "INPUT") return;
+  e.preventDefault();
+  e.target.id === "seatName" ? confirmSeat() : select();
+});
+
+$("btnFinishEdit").addEventListener("click", () => endEdit(true));
+$("btnCancelEdit").addEventListener("click", (e) => {
+  const changed = JSON.stringify(state.seating) !== JSON.stringify(state.editBackup.seating);
+  changed ? confirmTap(e.currentTarget, "捨棄變更？", () => endEdit(false)) : endEdit(false);
+});
+
+// ---------------- 事件：彈出頁 ----------------
+
+document.querySelectorAll("dialog").forEach((d) =>
+  d.addEventListener("click", (e) => {
+    if (e.target === d || e.target.closest("[data-close]")) d.close();
+  })
+);
+
+$("btnLog").addEventListener("click", () => {
+  $("callHistory").innerHTML = state.callLog
+    .map((c, i) => {
+      const time = c.ts ? new Date(c.ts).toLocaleTimeString("zh-TW", { hour12: false, hour: "2-digit", minute: "2-digit" }) : "";
+      return `<li><span>${i + 1}</span>${esc(c.name)}<span>${time}</span></li>`;
+    })
+    .reverse()
+    .join("");
+  $("btnNewRound").disabled = !state.callLog.length;
+  $("dlgLog").showModal();
+});
+
+$("btnNewRound").addEventListener("click", () => {
+  newRound();
+  $("dlgLog").close();
+});
+
+$("btnSettings").addEventListener("click", () => {
+  renderSettings();
+  $("importError").hidden = true;
+  $("dlgSettings").showModal();
+});
+
+function renderSettings() {
+  const names = state.roster.map((r) => r.name);
+  // 目前的「我」不在名冊裡也要列出來，不然會悄悄換掉使用者原本的選擇
+  if (state.me && !names.includes(state.me)) names.unshift(state.me);
+  $("meSelect").innerHTML = `<option value="">未設定</option>` + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  $("meSelect").value = state.me || "";
+  $("rosterInput").value = rosterToText(state.roster);
+}
+
+$("meSelect").addEventListener("change", (e) => {
+  state.me = e.target.value;
+  state.view = "me";
+  state.picks = {};
+  render();
+});
+
+$("btnSaveRoster").addEventListener("click", (e) => {
+  state.roster = normalizeRoster(parseRosterText($("rosterInput").value));
+  syncGenders(state.seating, state.roster);
+  renderSettings();
+  render();
+  const btn = e.currentTarget;
+  btn.textContent = `已儲存 ${state.roster.length} 人`;
+  setTimeout(() => (btn.textContent = "儲存名冊"), 2000);
+});
+
+$("btnEdit").addEventListener("click", () => {
+  $("dlgSettings").close();
+  startEdit();
+});
+
+$("btnExport").addEventListener("click", () => exportStateToFile(state));
+$("btnImport").addEventListener("click", () => $("importInput").click());
+$("importInput").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data || !Array.isArray(data.seating?.sessions)) throw new Error("缺少座位表");
+    state = importStateFromObject(data);
+    undoStack = [];
+    render();
+    $("dlgSettings").close();
+  } catch (err) {
+    console.warn("匯入失敗", err);
+    $("importError").hidden = false;
+  }
+});
+
+$("btnResetAll").addEventListener("click", (e) =>
+  confirmTap(e.currentTarget, "再按一次，清除後無法復原", async () => {
+    localStorage.clear();
+    state = loadState();
+    undoStack = [];
+    await ensureDefaultRoster();
+    $("dlgSettings").close();
+    render();
+  })
+);
+
+// ---------------- 上傳照片與辨識 ----------------
+
+let photoFile = null;
+let photoUrl = null;
+const dividers = [...document.querySelectorAll(".divider")];
+
+$("btnUpload").addEventListener("click", () => $("imageInput").click());
+$("btnViewPhoto").addEventListener("click", () => showPhoto(false));
+
+$("imageInput").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  e.target.value = ""; // 同一張照片可以重選
+  if (!file) return;
+  closePhoto();
+  photoFile = file;
+  photoUrl = URL.createObjectURL(file);
+  $("photo").src = photoUrl;
+  setDivider(0, 33);
+  setDivider(1, 67);
+  $("photoError").hidden = true;
+  $("dlgSettings").close();
+  showPhoto(true);
+  loadTesseract().catch(() => {}); // 先在背景載入；真的失敗時按「開始辨識」會再試一次並提示
+});
+
+$("photo").addEventListener("error", () => {
+  if (photoUrl) photoError("這張照片讀不出來，請改用 JPG 或 PNG。");
+});
+
+// canRecognize：剛選好照片要辨識；否則只是編輯途中對照著看
+function showPhoto(canRecognize) {
+  $("photoHint").hidden = $("btnRecognize").hidden = !canRecognize;
+  dividers.forEach((d) => (d.hidden = !canRecognize));
+  if (!canRecognize) $("photoError").hidden = true;
+  $("dlgPhoto").showModal();
+}
+
+function closePhoto() {
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  photoFile = photoUrl = null;
+}
+
+function photoError(text) {
+  $("photoError").textContent = text;
+  $("photoError").hidden = false;
+}
+
+function setDivider(i, pct) {
+  const v = Math.min(100, Math.max(0, pct));
+  dividers[i].style.left = `${v}%`;
+  dividers[i].setAttribute("aria-valuenow", Math.round(v));
+  dividers[i].dataset.pct = v;
+}
+
+dividers.forEach((line, i) => {
+  line.addEventListener("pointerdown", (e) => line.setPointerCapture(e.pointerId));
+  line.addEventListener("pointermove", (e) => {
+    if (!line.hasPointerCapture(e.pointerId)) return;
+    const box = $("photoWrap").getBoundingClientRect();
+    setDivider(i, ((e.clientX - box.left) / box.width) * 100);
+  });
+  line.addEventListener("keydown", (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    setDivider(i, Number(line.dataset.pct) + step);
+  });
+});
+
+const OCR_STATUS = {
+  "loading tesseract core": "載入辨識引擎",
+  "initializing tesseract": "準備中",
+  "loading language traineddata": "載入中文字庫",
+  "initializing api": "準備中",
+  "recognizing text": "辨識中",
+};
+
+$("btnRecognize").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const file = photoFile;
+  const progress = (text, ratio) => {
+    btn.textContent = text;
+    btn.style.setProperty("--progress", `${Math.round(ratio * 100)}%`);
+  };
+  btn.disabled = true;
+  btn.classList.add("busy");
+  $("photoError").hidden = true;
+  progress("載入辨識引擎", 0);
+  try {
+    await loadTesseract().catch(() => {
+      throw new Error("辨識引擎載入失敗，請確認網路後再按一次。");
+    });
+    const width = $("photo").naturalWidth;
+    const result = await recognizeSeatingImage(file, {
+      sessionBoundaries: dividers.map((d) => (Number(d.dataset.pct) / 100) * width),
+      onProgress: (m) => progress(OCR_STATUS[m.status] || "處理中", m.progress || 0),
+    });
+    // 辨識途中關掉視窗或換了照片，就當作不要這次的結果
+    if (file !== photoFile || !$("dlgPhoto").open) return;
+    if (!result.wordCount) throw new Error("照片裡找不到文字，請換一張更清楚的。");
+    $("dlgPhoto").close();
+    applyNewSeating(result.sessions);
+  } catch (err) {
+    console.error(err);
+    if (file === photoFile) photoError(/[\u4e00-\u9fff]/.test(err?.message) ? err.message : "辨識失敗，請再試一次。");
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove("busy");
+    btn.style.removeProperty("--progress");
+    btn.textContent = "開始辨識";
+  }
+});
+
+function applyNewSeating(newSessions) {
+  const seating = { sessions: newSessions };
+  prepareSeating(seating, state.roster);
+  startEdit(seating);
+}
+
+async function loadSample() {
+  const res = await fetch("data/sample-seating.json");
+  applyNewSeating((await res.json()).sessions);
+}
+
+// ---------------- 啟動 ----------------
+
+// 全新瀏覽器自動帶入內建名冊；使用者自己改過就不會再覆蓋
 async function ensureDefaultRoster() {
   if (state.roster.length > 0) return;
   try {
     const res = await fetch("data/roster.json");
-    const list = await res.json();
-    state.roster = normalizeRoster(list);
-    saveState(state);
+    state.roster = normalizeRoster(await res.json());
   } catch (e) {
     console.warn("載入內建名冊失敗", e);
   }
 }
 
-// ---------------- 班級名冊 ----------------
-
-function wireRosterUI() {
-  const textarea = document.getElementById("rosterInput");
-  refreshRosterUI();
-
-  document.getElementById("btnSaveRoster").addEventListener("click", () => {
-    state.roster = normalizeRoster(parseRosterText(textarea.value));
-    saveState(state);
-    refreshRosterUI();
-    renderSettings();
-  });
-
-  document.getElementById("btnApplyRoster").addEventListener("click", () => {
-    if (state.roster.length === 0) {
-      alert("目前還沒有名冊資料，請先在上方輸入班級名冊並儲存。");
-      return;
-    }
-    const report = applyRosterToSeating(draftSeating, state.roster);
-    renderSeatEditor();
-    alert(formatRosterReport(report));
-  });
-}
-
-function refreshRosterUI() {
-  const textarea = document.getElementById("rosterInput");
-  const statusEl = document.getElementById("rosterStatus");
-  textarea.value = rosterToText(state.roster);
-  statusEl.textContent = state.roster.length > 0 ? `目前名冊：${state.roster.length} 人` : "尚未設定名冊";
-  refreshRosterDatalist();
-}
-
-// 讓座位表校正表格裡的姓名輸入框可以用瀏覽器原生自動完成，直接點選名冊中的人，
-// 不用手動打字也不怕辨識錯字——這樣就算 OCR 效果不好，手動校正也能很快
-function refreshRosterDatalist() {
-  const datalist = document.getElementById("rosterNameList");
-  datalist.innerHTML = state.roster.map((r) => `<option value="${escapeAttr(r.name)}"></option>`).join("");
-}
-
-function formatRosterReport(report) {
-  const lines = [
-    `校正了 ${report.correctedCount} 個姓名拼字`,
-    `補上了 ${report.filledGenderCount} 個性別`,
-  ];
-  if (report.unmatched.length > 0) {
-    lines.push(`⚠️ 有 ${report.unmatched.length} 個名字在名冊中找不到接近的對應，請手動確認：${report.unmatched.join("、")}`);
-  }
-  return lines.join("\n");
-}
-
-function wireOcrEngineStatus() {
-  const statusEl = document.getElementById("ocrEngineStatus");
-  const btnRecognize = document.getElementById("btnRecognize");
-
-  if (window.Tesseract) {
-    tesseractReady = true;
-  }
-  updateOcrButtonState();
-
-  window.addEventListener("tesseract-ready", () => {
-    tesseractReady = true;
-    statusEl.textContent = "OCR 引擎已就緒";
-    updateOcrButtonState();
-  });
-  window.addEventListener("tesseract-load-failed", () => {
-    tesseractReady = false;
-    statusEl.textContent = "⚠️ OCR 引擎載入失敗（可能是網路問題），請直接用下方表格手動輸入座位表";
-    updateOcrButtonState();
-  });
-
-  function updateOcrButtonState() {
-    btnRecognize.disabled = !(tesseractReady && selectedImageFile);
-    if (tesseractReady) statusEl.textContent = "OCR 引擎已就緒";
-  }
-
-  // 讓 imageInput 的 change 事件也能重新檢查按鈕狀態
-  document.getElementById("imageInput").addEventListener("change", updateOcrButtonState);
-}
-
-// ---------------- Tabs ----------------
-
-function wireTabs() {
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
-      if (btn.dataset.tab === "rollcall") renderRollcall();
-    });
-  });
-}
-
-// ---------------- Step 1：座位表設定 ----------------
-
-function wireSetupTab() {
-  const imageInput = document.getElementById("imageInput");
-  const btnRecognize = document.getElementById("btnRecognize");
-  const btnLoadSample = document.getElementById("btnLoadSample");
-  const btnSaveSeating = document.getElementById("btnSaveSeating");
-  const preview = document.getElementById("imagePreview");
-  const previewWrap = document.getElementById("previewWrap");
-  const dividerHint = document.getElementById("dividerHint");
-  const line1 = document.getElementById("dividerLine1");
-  const line2 = document.getElementById("dividerLine2");
-
-  wireDividerDrag(line1, previewWrap);
-  wireDividerDrag(line2, previewWrap);
-
-  imageInput.addEventListener("change", () => {
-    const file = imageInput.files && imageInput.files[0];
-    selectedImageFile = file || null;
-    if (file) {
-      preview.src = URL.createObjectURL(file);
-      previewWrap.hidden = false;
-      dividerHint.hidden = false;
-      preview.onload = () => {
-        // 預設分隔線放在三等分位置，使用者再自行拖曳對齊
-        const w = previewWrap.clientWidth;
-        line1.style.left = Math.round(w / 3) + "px";
-        line2.style.left = Math.round((w * 2) / 3) + "px";
-      };
-    } else {
-      previewWrap.hidden = true;
-      dividerHint.hidden = true;
-    }
-    // 按鈕的 disabled 狀態統一由 wireOcrEngineStatus() 的 updateOcrButtonState 控制
-  });
-
-  btnRecognize.addEventListener("click", async () => {
-    if (!selectedImageFile) return;
-    const progressWrap = document.getElementById("ocrProgress");
-    const progressFill = document.getElementById("ocrProgressFill");
-    const progressText = document.getElementById("ocrProgressText");
-    progressWrap.hidden = false;
-    btnRecognize.disabled = true;
-    try {
-      const sessionBoundaries = getDividerBoundariesInImagePixels(preview, previewWrap, line1, line2);
-      const result = await recognizeSeatingImage(selectedImageFile, {
-        sessionBoundaries,
-        onProgress: (m) => {
-          const pct = Math.round((m.progress || 0) * 100);
-          progressFill.style.width = pct + "%";
-          progressText.textContent = `${translateOcrStatus(m.status)}...${pct}%`;
-        },
-      });
-      if (result.wordCount === 0) {
-        alert("辨識不到任何文字，請確認圖片清晰，或直接手動輸入座位表。");
-      } else {
-        assignSeatIds(result.sessions);
-        draftSeating = { sessions: result.sessions };
-
-        let msg = `辨識完成，共偵測到 ${result.wordCount} 個文字區塊。\n請務必逐一檢查姓名是否正確。`;
-        if (state.roster.length > 0) {
-          const report = applyRosterToSeating(draftSeating, state.roster);
-          msg += `\n\n已自動比對班級名冊：${formatRosterReport(report)}`;
-        } else {
-          msg += "\n性別欄位需要手動設定（圖片顏色不會被用來判斷性別），或到上方先建立班級名冊，之後就能自動帶入。";
-        }
-        renderSeatEditor();
-        alert(msg);
-      }
-    } catch (e) {
-      console.error(e);
-      alert("辨識失敗：" + e.message);
-    } finally {
-      btnRecognize.disabled = false;
-      progressWrap.hidden = true;
-    }
-  });
-
-  btnLoadSample.addEventListener("click", async () => {
-    if (!confirm("套用範例資料將覆蓋目前校正表中的內容，確定要繼續嗎？")) return;
-    try {
-      const res = await fetch("data/sample-seating.json");
-      const json = await res.json();
-      assignSeatIds(json.sessions);
-      draftSeating = { sessions: json.sessions };
-      renderSeatEditor();
-    } catch (e) {
-      alert("載入範例資料失敗：" + e.message);
-    }
-  });
-
-  document.getElementById("btnAddSession").addEventListener("click", () => {
-    if (!draftSeating.sessions) draftSeating.sessions = [];
-    const n = draftSeating.sessions.length + 1;
-    draftSeating.sessions.push({ id: newSeatId(), label: `新區塊 ${n}`, rows: [[]] });
-    renderSeatEditor();
-  });
-
-  btnSaveSeating.addEventListener("click", () => {
-    state.seating = cloneSeating(draftSeating);
-    saveState(state);
-    renderRollcall();
-    document.querySelector('.tab-btn[data-tab="rollcall"]').click();
-  });
-}
-
-// 讓分隔線可以用滑鼠／觸控拖曳，限制在預覽圖片的寬度範圍內
-function wireDividerDrag(lineEl, wrap) {
-  let dragging = false;
-
-  lineEl.addEventListener("pointerdown", (e) => {
-    dragging = true;
-    lineEl.setPointerCapture(e.pointerId);
-  });
-  lineEl.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
-    const rect = wrap.getBoundingClientRect();
-    const x = Math.min(Math.max(e.clientX - rect.left, 0), rect.width);
-    lineEl.style.left = x + "px";
-  });
-  const stopDrag = () => {
-    dragging = false;
-  };
-  lineEl.addEventListener("pointerup", stopDrag);
-  lineEl.addEventListener("pointercancel", stopDrag);
-}
-
-// 把兩條分隔線在「預覽圖（顯示大小）」上的位置，換算成「原始圖片像素座標」
-// 因為 Tesseract 辨識出來的文字座標是以原始圖片解析度為準，預覽圖通常會被瀏覽器縮放顯示
-function getDividerBoundariesInImagePixels(imgEl, wrap, line1, line2) {
-  const displayedWidth = wrap.clientWidth;
-  const naturalWidth = imgEl.naturalWidth;
-  if (!displayedWidth || !naturalWidth) return null;
-  const scale = naturalWidth / displayedWidth;
-  const x1 = parseFloat(line1.style.left || "0") * scale;
-  const x2 = parseFloat(line2.style.left || "0") * scale;
-  return [x1, x2];
-}
-
-function translateOcrStatus(status) {
-  const map = {
-    "loading tesseract core": "載入辨識引擎",
-    "initializing tesseract": "初始化",
-    "loading language traineddata": "載入語言資料",
-    "initializing api": "準備中",
-    "recognizing text": "辨識文字中",
-  };
-  return map[status] || status || "處理中";
-}
-
-function assignSeatIds(sessions) {
-  for (const session of sessions) {
-    for (const row of session.rows) {
-      for (const seat of row) {
-        if (seat && !seat.id) seat.id = newSeatId();
-      }
-    }
-  }
-}
-
-function renderSeatEditor() {
-  const container = document.getElementById("sessionEditors");
-  container.innerHTML = "";
-
-  if (!draftSeating.sessions || draftSeating.sessions.length === 0) {
-    container.innerHTML = `<p class="hint">尚未有座位表資料。請上傳圖片辨識，或點「套用範例資料」快速開始。</p>`;
-    return;
-  }
-
-  draftSeating.sessions.forEach((session, sIdx) => {
-    const sec = document.createElement("div");
-    sec.className = "session-editor";
-
-    const header = document.createElement("div");
-    header.className = "session-editor-header";
-    header.innerHTML = `
-      <input type="text" class="session-label-input" value="${escapeAttr(session.label)}" />
-      <button class="btn-icon del-session-btn" title="刪除整個區塊">🗑 刪除區塊</button>
-    `;
-    const labelInput = header.querySelector(".session-label-input");
-    labelInput.addEventListener("input", () => {
-      session.label = labelInput.value;
-    });
-    header.querySelector(".del-session-btn").addEventListener("click", () => {
-      if (!confirm(`確定要刪除「${session.label}」整個區塊嗎？`)) return;
-      draftSeating.sessions.splice(sIdx, 1);
-      renderSeatEditor();
-    });
-    sec.appendChild(header);
-
-    const rowsWrap = document.createElement("div");
-    rowsWrap.className = "rows-wrap";
-
-    session.rows.forEach((row, rIdx) => {
-      rowsWrap.appendChild(renderRowEditor(session, sIdx, row, rIdx));
-    });
-
-    sec.appendChild(rowsWrap);
-
-    const addRowBtn = document.createElement("button");
-    addRowBtn.className = "btn btn-secondary btn-small";
-    addRowBtn.textContent = "＋ 新增一列";
-    addRowBtn.addEventListener("click", () => {
-      session.rows.push([]);
-      renderSeatEditor();
-    });
-    sec.appendChild(addRowBtn);
-
-    container.appendChild(sec);
-  });
-}
-
-function renderRowEditor(session, sIdx, row, rIdx) {
-  const rowEl = document.createElement("div");
-  rowEl.className = "seat-row-editor";
-
-  row.forEach((seat, cIdx) => {
-    rowEl.appendChild(renderSeatCellEditor(session, row, seat, cIdx));
-  });
-
-  const addSeatBtn = document.createElement("button");
-  addSeatBtn.className = "btn-icon add-seat-btn";
-  addSeatBtn.title = "新增座位";
-  addSeatBtn.textContent = "＋";
-  addSeatBtn.addEventListener("click", () => {
-    row.push({ id: newSeatId(), name: "", gender: "" });
-    renderSeatEditor();
-  });
-  rowEl.appendChild(addSeatBtn);
-
-  const delRowBtn = document.createElement("button");
-  delRowBtn.className = "btn-icon del-row-btn";
-  delRowBtn.title = "刪除整列";
-  delRowBtn.textContent = "🗑";
-  delRowBtn.addEventListener("click", () => {
-    session.rows.splice(rIdx, 1);
-    renderSeatEditor();
-  });
-  rowEl.appendChild(delRowBtn);
-
-  return rowEl;
-}
-
-function renderSeatCellEditor(session, row, seat, cIdx) {
-  const wrap = document.createElement("div");
-  wrap.className = "seat-cell-editor";
-
-  if (!seat) {
-    wrap.classList.add("empty-cell");
-    wrap.innerHTML = `<span class="empty-label">空位</span>`;
-    const fillBtn = document.createElement("button");
-    fillBtn.className = "btn-icon";
-    fillBtn.textContent = "✎";
-    fillBtn.title = "填入姓名";
-    fillBtn.addEventListener("click", () => {
-      row[cIdx] = { id: newSeatId(), name: "", gender: "" };
-      renderSeatEditor();
-    });
-    wrap.appendChild(fillBtn);
-    return wrap;
-  }
-
-  const nameInput = document.createElement("input");
-  nameInput.type = "text";
-  nameInput.className = "seat-name-input";
-  nameInput.placeholder = "姓名";
-  nameInput.setAttribute("list", "rosterNameList");
-  nameInput.value = seat.name || "";
-  nameInput.addEventListener("input", () => {
-    seat.name = nameInput.value;
-  });
-  nameInput.addEventListener("blur", () => {
-    // 離開輸入框時，若名冊裡有明確對得上的姓名，自動校正拼字＋補上性別
-    if (state.roster.length === 0 || !seat.name) return;
-    const { entry, ambiguous } = findClosestRosterEntry(seat.name, state.roster);
-    if (!entry || ambiguous) return;
-    if (entry.name !== seat.name) {
-      seat.name = entry.name;
-      nameInput.value = entry.name;
-    }
-    if (!seat.gender && entry.gender) {
-      seat.gender = entry.gender;
-      genderSelect.value = entry.gender;
-    }
-  });
-  wrap.appendChild(nameInput);
-
-  const genderSelect = document.createElement("select");
-  genderSelect.className = "seat-gender-select";
-  genderSelect.innerHTML = `
-    <option value="">性別?</option>
-    <option value="男">男</option>
-    <option value="女">女</option>
-  `;
-  genderSelect.value = seat.gender || "";
-  genderSelect.addEventListener("change", () => {
-    seat.gender = genderSelect.value;
-  });
-  wrap.appendChild(genderSelect);
-
-  const excludeLabel = document.createElement("label");
-  excludeLabel.className = "exclude-label";
-  excludeLabel.title = "非學生座位（例如 TA），不會被納入點名";
-  excludeLabel.innerHTML = `<input type="checkbox" ${seat.exclude ? "checked" : ""}/> 排除`;
-  excludeLabel.querySelector("input").addEventListener("change", (e) => {
-    seat.exclude = e.target.checked;
-  });
-  wrap.appendChild(excludeLabel);
-
-  const delBtn = document.createElement("button");
-  delBtn.className = "btn-icon";
-  delBtn.textContent = "✕";
-  delBtn.title = "刪除此座位";
-  delBtn.addEventListener("click", () => {
-    row.splice(cIdx, 1);
-    renderSeatEditor();
-  });
-  wrap.appendChild(delBtn);
-
-  return wrap;
-}
-
-function escapeAttr(s) {
-  return String(s || "").replace(/"/g, "&quot;");
-}
-
-// ---------------- Step 2：點名 ----------------
-
-function wireRollcallTab() {
-  document.getElementById("btnClearLog").addEventListener("click", () => {
-    if (state.callLog.length === 0) return;
-    if (!confirm("確定要清除全部點名記錄嗎？這個動作無法復原（可先到「設定」匯出備份）。")) return;
-    state.callLog = [];
-    saveState(state);
-    renderRollcall();
-  });
-
-  document.getElementById("btnUndo").addEventListener("click", () => {
-    if (state.callLog.length === 0) return;
-    state.callLog.pop();
-    saveState(state);
-    renderRollcall();
-  });
-}
-
-function renderRollcall() {
-  document.getElementById("meNameDisplay").textContent = state.me || "（尚未設定）";
-  renderRecommendCard();
-  renderSeatingChart();
-  renderCallHistory();
-}
-
-function renderRecommendCard() {
-  const card = document.getElementById("recommendCard");
-  const flat = flattenSeats(state.seating).filter((s) => !s.exclude);
-
-  if (flat.length === 0) {
-    card.innerHTML = `<p class="hint">尚未設定座位表，請先到「1. 座位表設定」上傳圖片或套用範例資料。</p>`;
-    lastSuggested = null;
-    return;
-  }
-
-  const rec = getRecommendation(state.seating, state.callLog);
-
-  if (rec.allCalled) {
-    card.innerHTML = `<p class="all-called">🎉 全班都點過了！可以清除點名記錄開始新的一輪。</p>`;
-    lastSuggested = null;
-    return;
-  }
-
-  let pool = rec.primary;
-  let tierNote = "";
-  if (pool.length === 0 && rec.genderUnknown.length > 0) {
-    pool = rec.genderUnknown;
-    tierNote = `⚠️ 這些人選性別尚未設定，請自行確認是否與上一位不同性別。`;
-  } else if (pool.length === 0 && rec.sessionViolation.length > 0) {
-    pool = rec.sessionViolation;
-    tierNote = `⚠️ 找不到完全符合規則的人選，以下是退而求其次的建議（會違反規則1：同區塊連續點名）。`;
-  }
-
-  const suggested = pickSuggested(pool);
-  lastSuggested = suggested;
-
-  const lastHtml = rec.lastCalled
-    ? `<p class="last-called">剛剛回答：<strong>${escapeHtml(rec.lastCalled.name)}</strong>（${escapeHtml(
-        rec.lastCalled.sessionId ? sessionLabelOf(rec.lastCalled) : ""
-      )} ・ ${escapeHtml(rec.lastCalled.gender || "性別未設")}）</p>`
-    : `<p class="last-called">目前還沒有人被點名，請自由選第一位。</p>`;
-
-  let suggestedHtml;
-  if (suggested) {
-    suggestedHtml = `
-      <div class="suggested-name">${nameToRubyHtml(suggested.name)}</div>
-      <div class="suggested-meta">${escapeHtml(suggested.sessionLabel)} ・ ${escapeHtml(suggested.gender || "性別未設")}</div>
-      <button id="btnConfirmSuggested" class="btn btn-primary btn-large">✅ 就是他／她（記錄點到）</button>
-    `;
-  } else {
-    suggestedHtml = `<p class="hint">目前沒有可推薦的人選。</p>`;
-  }
-
-  card.innerHTML = `
-    ${lastHtml}
-    ${tierNote ? `<p class="tier-note">${tierNote}</p>` : ""}
-    <div class="suggested-box">${suggestedHtml}</div>
-    ${renderCandidateChips(pool, suggested)}
-  `;
-
-  const confirmBtn = document.getElementById("btnConfirmSuggested");
-  if (confirmBtn) {
-    confirmBtn.addEventListener("click", () => {
-      if (lastSuggested) recordCall(lastSuggested);
-    });
-  }
-
-  card.querySelectorAll(".candidate-chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      const seat = pool.find((s) => s.id === chip.dataset.id);
-      if (seat) recordCall(seat);
-    });
-  });
-}
-
-function sessionLabelOf(seat) {
-  const session = (state.seating.sessions || []).find((s) => s.id === seat.sessionId);
-  return session ? session.label : seat.sessionId || "";
-}
-
-function renderCandidateChips(pool, suggested) {
-  if (!pool || pool.length <= 1) return "";
-  const others = pool.filter((s) => !suggested || s.id !== suggested.id);
-  if (others.length === 0) return "";
-  return `
-    <div class="candidate-chips">
-      <p class="hint">其他符合規則的人選（點擊也可以直接記錄）：</p>
-      <div class="chips">
-        ${others
-          .map(
-            (s) =>
-              `<button class="candidate-chip" data-id="${s.id}">${escapeHtml(s.name)}（${escapeHtml(
-                s.sessionLabel
-              )}・${escapeHtml(s.gender || "?")}）</button>`
-          )
-          .join("")}
-      </div>
-    </div>
-  `;
-}
-
-function recordCall(seat) {
-  state.callLog.push({
-    seatId: seat.id,
-    name: seat.name,
-    gender: seat.gender || "",
-    sessionId: seat.sessionId,
-    ts: Date.now(),
-  });
-  saveState(state);
-  renderRollcall();
-}
-
-function renderSeatingChart() {
-  const container = document.getElementById("seatingChart");
-  container.innerHTML = "";
-
-  const rec = getRecommendation(state.seating, state.callLog);
-  const candidateIds = new Set(rec.primary.map((s) => s.id));
-  const genderUnknownIds = new Set(rec.genderUnknown.map((s) => s.id));
-  const calledIds = new Set(state.callLog.map((c) => c.seatId));
-  const lastId = state.callLog.length ? state.callLog[state.callLog.length - 1].seatId : null;
-
-  (state.seating.sessions || []).forEach((session) => {
-    const block = document.createElement("div");
-    block.className = "chart-session";
-    const title = document.createElement("div");
-    title.className = "chart-session-title";
-    title.textContent = session.label;
-    block.appendChild(title);
-
-    session.rows.forEach((row) => {
-      const rowEl = document.createElement("div");
-      rowEl.className = "chart-row";
-      row.forEach((seat) => {
-        const cell = document.createElement("div");
-        if (!seat || !seat.name) {
-          cell.className = "chart-seat empty";
-          rowEl.appendChild(cell);
-          return;
-        }
-        cell.className = "chart-seat";
-        if (seat.exclude) cell.classList.add("excluded");
-        if (calledIds.has(seat.id)) cell.classList.add("called");
-        if (seat.id === lastId) cell.classList.add("seat-last-called");
-        if (candidateIds.has(seat.id)) cell.classList.add("candidate");
-        else if (genderUnknownIds.has(seat.id)) cell.classList.add("candidate-unsure");
-        if (seat.name === state.me) cell.classList.add("me");
-
-        cell.innerHTML = `<span class="seat-name">${escapeHtml(seat.name)}</span>${
-          seat.gender ? `<span class="seat-gender">${escapeHtml(seat.gender)}</span>` : ""
-        }`;
-
-        if (!seat.exclude && !calledIds.has(seat.id)) {
-          cell.addEventListener("click", () => {
-            const flatSeat = flattenSeats(state.seating).find((s) => s.id === seat.id);
-            if (flatSeat) recordCall(flatSeat);
-          });
-        }
-        rowEl.appendChild(cell);
-      });
-      block.appendChild(rowEl);
-    });
-
-    container.appendChild(block);
-  });
-}
-
-function renderCallHistory() {
-  const list = document.getElementById("callHistory");
-  list.innerHTML = "";
-  state.callLog.forEach((entry) => {
-    const li = document.createElement("li");
-    const time = new Date(entry.ts).toLocaleTimeString("zh-TW", { hour12: false });
-    li.textContent = `${entry.name}（${entry.gender || "性別未設"}）－ ${time}`;
-    list.appendChild(li);
-  });
-  if (state.callLog.length === 0) {
-    const li = document.createElement("li");
-    li.className = "empty-history";
-    li.textContent = "尚未有點名記錄";
-    list.appendChild(li);
-  }
-}
-
-function escapeHtml(s) {
-  return String(s || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-// ---------------- Step 3：設定 ----------------
-
-function wireSettingsTab() {
-  const meInput = document.getElementById("meNameInput");
-  meInput.addEventListener("change", () => {
-    state.me = meInput.value;
-    saveState(state);
-    document.getElementById("meNameDisplay").textContent = state.me || "（尚未設定）";
-    renderSeatingChart();
-  });
-
-  document.getElementById("btnExport").addEventListener("click", () => {
-    exportStateToFile(state);
-  });
-
-  document.getElementById("importInput").addEventListener("change", async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const obj = JSON.parse(text);
-      state = importStateFromObject(obj);
-      saveState(state);
-      draftSeating = cloneSeating(state.seating);
-      renderSeatEditor();
-      renderSettings();
-      renderRollcall();
-      refreshRosterUI();
-      alert("匯入成功！");
-    } catch (err) {
-      alert("匯入失敗：檔案格式不正確");
-    } finally {
-      e.target.value = "";
-    }
-  });
-
-  document.getElementById("btnResetAll").addEventListener("click", async () => {
-    if (!confirm("確定要清除所有資料（座位表 + 點名記錄）嗎？此動作無法復原！")) return;
-    localStorage.clear();
-    state = loadState();
-    draftSeating = cloneSeating(state.seating);
-    await ensureDefaultRoster();
-    renderSeatEditor();
-    renderSettings();
-    renderRollcall();
-    refreshRosterUI();
-  });
-}
-
-function renderSettings() {
-  const meSelect = document.getElementById("meNameInput");
-  const names = state.roster.map((r) => r.name);
-  // 如果目前的「我」不在名冊裡（例如名冊換過、或手動設過一個不在名冊的名字），
-  // 還是要讓它出現在清單裡，不然切換名冊時會悄悄把使用者原本的選擇換掉
-  if (state.me && !names.includes(state.me)) names.unshift(state.me);
-
-  meSelect.innerHTML =
-    `<option value="">（尚未設定）</option>` +
-    names.map((n) => `<option value="${escapeAttr(n)}">${escapeAttr(n)}</option>`).join("");
-  meSelect.value = state.me || "";
-}
+render();
+ensureDefaultRoster().then(render);

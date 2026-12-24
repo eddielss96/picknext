@@ -59,35 +59,6 @@ export function findClosestRosterEntry(text, roster) {
   return { entry: best, distance: bestDist, ambiguous };
 }
 
-// 把名冊套用到座位表：修正姓名拼字＋補上性別
-// 回傳 { correctedCount, filledGenderCount, unmatched: [原始文字...] }
-export function applyRosterToSeating(seating, roster) {
-  const report = { correctedCount: 0, filledGenderCount: 0, unmatched: [] };
-  if (!roster || roster.length === 0) return report;
-
-  for (const session of seating.sessions || []) {
-    for (const row of session.rows || []) {
-      for (const seat of row) {
-        if (!seat || !seat.name || seat.exclude) continue;
-        const { entry, distance, ambiguous } = findClosestRosterEntry(seat.name, roster);
-        if (!entry || ambiguous) {
-          report.unmatched.push(seat.name);
-          continue;
-        }
-        if (distance > 0 && seat.name !== entry.name) {
-          seat.name = entry.name;
-          report.correctedCount++;
-        }
-        if (!seat.gender && entry.gender) {
-          seat.gender = entry.gender;
-          report.filledGenderCount++;
-        }
-      }
-    }
-  }
-  return report;
-}
-
 // 把「班級名冊」文字框內容解析成 [{name, gender}]
 // 支援每行：姓名、姓名 性別、姓名,性別、姓名，性別（性別可以是 男/女/M/F/m/f，留空也可以）
 export function parseRosterText(text) {

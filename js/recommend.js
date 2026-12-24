@@ -30,70 +30,35 @@ export function flattenSeats(seating) {
   return flat;
 }
 
-export function findSeatById(seating, id) {
-  return flattenSeats(seating).find((s) => s.id === id) || null;
-}
-
-// 回傳 { lastCalled, primary, genderUnknown, sessionViolation, allCalled, remainingCount }
-export function getRecommendation(seating, callLog) {
+// 算出可以點的人。asSeatId 有值時，以「那個人正要點下一位」來算（輪到我）；
+// 沒有時以最後一位被點到的人來算。
+// 沒有人完全符合規則時依序退讓，並用 note 說明退讓了什麼。
+export function getCandidates(seating, callLog, asSeatId = null) {
   const flat = flattenSeats(seating).filter((s) => !s.exclude);
-  const calledIds = new Set((callLog || []).map((c) => c.seatId));
-  const remaining = flat.filter((s) => !calledIds.has(s.id));
+  const calledIds = new Set(callLog.map((c) => c.seatId));
+  const rest = flat.filter((s) => !calledIds.has(s.id) && s.id !== asSeatId);
 
-  const lastEntry = callLog && callLog.length ? callLog[callLog.length - 1] : null;
-  const lastCalled = lastEntry
-    ? flat.find((s) => s.id === lastEntry.seatId) || {
-        id: lastEntry.seatId,
-        name: lastEntry.name,
-        gender: lastEntry.gender,
-        sessionId: lastEntry.sessionId,
-      }
-    : null;
+  const lastEntry = callLog[callLog.length - 1];
+  const from = asSeatId
+    ? flat.find((s) => s.id === asSeatId)
+    : lastEntry && (flat.find((s) => s.id === lastEntry.seatId) || lastEntry);
+  if (!from) return { list: rest, note: "" };
 
-  if (remaining.length === 0) {
-    return {
-      lastCalled,
-      primary: [],
-      genderUnknown: [],
-      sessionViolation: [],
-      allCalled: flat.length > 0,
-      remainingCount: 0,
-    };
-  }
+  const otherSession = rest.filter((s) => s.sessionId !== from.sessionId);
+  const differentGender = (s) => s.gender && s.gender !== from.gender;
 
-  if (!lastCalled) {
-    // 一開始自由選擇，全部人都是候選人
-    return {
-      lastCalled: null,
-      primary: remaining,
-      genderUnknown: [],
-      sessionViolation: [],
-      allCalled: false,
-      remainingCount: remaining.length,
-    };
-  }
+  const ok = otherSession.filter(differentGender);
+  if (ok.length) return { list: ok, note: "" };
 
-  const sessionOk = (s) => s.sessionId !== lastCalled.sessionId;
-  const genderKnown = (s) => !!s.gender;
-  const genderOk = (s) => s.gender !== lastCalled.gender;
+  const unknown = otherSession.filter((s) => !s.gender);
+  if (unknown.length) return { list: unknown, note: "性別未設定，請自行確認" };
+  if (otherSession.length) return { list: otherSession, note: "只剩同性別的人" };
 
-  const primary = remaining.filter((s) => sessionOk(s) && genderKnown(s) && genderOk(s));
-  const genderUnknown = remaining.filter((s) => sessionOk(s) && !genderKnown(s));
-  const sessionViolation = remaining.filter((s) => !sessionOk(s));
-
-  return {
-    lastCalled,
-    primary,
-    genderUnknown,
-    sessionViolation,
-    allCalled: false,
-    remainingCount: remaining.length,
-  };
+  const sameSession = rest.filter(differentGender);
+  return { list: sameSession.length ? sameSession : rest, note: rest.length ? "只剩同一區的人" : "" };
 }
 
-// 從候選名單中隨機挑一位作為「建議首選」，避免每次都選同一種順序、讓學生猜到規律
-export function pickSuggested(list) {
-  if (!list || list.length === 0) return null;
-  const idx = Math.floor(Math.random() * list.length);
-  return list[idx];
+// 從候選名單中隨機挑一位，避免每次都選同一種順序、讓學生猜到規律
+export function pickRandom(list) {
+  return list.length ? list[Math.floor(Math.random() * list.length)] : null;
 }

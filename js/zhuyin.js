@@ -36,26 +36,3 @@ export function nameToZhuyinChars(name) {
   cache.set(name, result);
   return result;
 }
-
-// 產生 <ruby> HTML，字上方標注音
-export function nameToRubyHtml(name) {
-  const zh = nameToZhuyinChars(name);
-  const chars = Array.from(name);
-  return chars
-    .map((ch, i) => {
-      const z = zh[i] || "";
-      const escCh = escapeHtml(ch);
-      const escZ = escapeHtml(z);
-      return z
-        ? `<ruby>${escCh}<rt>${escZ}</rt></ruby>`
-        : `<ruby>${escCh}<rt>&nbsp;</rt></ruby>`;
-    })
-    .join("");
-}
-
-function escapeHtml(s) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}

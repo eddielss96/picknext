@@ -12,6 +12,9 @@ function defaultState() {
     seating: { sessions: [] },
     callLog: [], // { seatId, name, gender, sessionId, ts }
     roster: [], // { name, gender } 班級固定名冊，用來輔助 OCR 校正姓名與帶入性別
+    view: "me", // 建議人選的視角："me" 輪到我、"next" 下一位
+    picks: {}, // 兩種視角目前各自建議的座位 id，重新整理也不會跳掉
+    editBackup: null, // 編輯座位表途中的還原點 { seating, callLog }
   };
 }
 
@@ -62,6 +65,7 @@ export function loadState() {
     state.seating = normalizeSeating(state.seating);
     if (!Array.isArray(state.callLog)) state.callLog = [];
     state.roster = normalizeRoster(state.roster);
+  if (!state.picks || typeof state.picks !== "object") state.picks = {};
     return state;
   } catch (e) {
     console.warn("讀取本機資料失敗，改用預設值", e);
@@ -98,6 +102,7 @@ export function importStateFromObject(obj) {
   state.seating = normalizeSeating(state.seating);
   if (!Array.isArray(state.callLog)) state.callLog = [];
   state.roster = normalizeRoster(state.roster);
+  if (!state.picks || typeof state.picks !== "object") state.picks = {};
   return state;
 }
 

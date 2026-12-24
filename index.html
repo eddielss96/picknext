@@ -2,179 +2,77 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>PickNext 點名小幫手</title>
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#0c1033" media="(prefers-color-scheme: dark)" />
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32" />
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
 <link rel="stylesheet" href="style.css" />
+<!-- 字型不擋畫面：教室網路慢或沒網路時，直接用系統字型 -->
+<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Chiron+GoRound+TC:wght@500;700;800&display=swap" />
 </head>
 <body>
-  <header class="app-header">
-    <h1>
-      <svg class="logo" viewBox="0 0 314 64" role="img" aria-label="PickNext">
-        <path fill="currentColor" fill-rule="evenodd" d="M8 0H42a19.5 19.5 0 0 1 0 39H25V56a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8ZM42 9.5a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z" />
-        <circle cx="42" cy="54" r="10" fill="#ffd400" />
-        <path fill="currentColor" d="M84.75 50.5V12.7H101.06Q104.62 12.7 107.41 14.32Q110.19 15.94 111.83 18.75Q113.48 21.56 113.48 25.07Q113.48 28.74 111.83 31.63Q110.19 34.52 107.41 36.19Q104.62 37.86 101.06 37.86H93.93V50.5ZM93.77 29.82H99.76Q100.95 29.82 101.92 29.22Q102.9 28.63 103.49 27.6Q104.08 26.58 104.08 25.23Q104.08 23.82 103.49 22.85Q102.9 21.88 101.92 21.34Q100.95 20.8 99.76 20.8H93.77ZM118.45 50.5V21.83H127.09V50.5ZM122.77 16.16Q120.34 16.16 118.96 15Q117.58 13.83 117.58 11.67Q117.58 9.73 118.99 8.49Q120.39 7.25 122.77 7.25Q125.2 7.25 126.55 8.41Q127.9 9.57 127.9 11.67Q127.9 13.67 126.52 14.91Q125.14 16.16 122.77 16.16ZM146.15 51.04Q141.99 51.04 138.7 49.1Q135.4 47.15 133.49 43.78Q131.57 40.4 131.57 36.14Q131.57 31.87 133.49 28.5Q135.4 25.12 138.7 23.18Q141.99 21.23 146.15 21.23Q149.98 21.23 153.2 22.58Q156.41 23.93 158.3 26.36L153.6 31.98Q152.85 31.11 151.82 30.36Q150.79 29.6 149.55 29.17Q148.31 28.74 146.96 28.74Q144.91 28.74 143.34 29.68Q141.78 30.63 140.91 32.3Q140.05 33.98 140.05 36.14Q140.05 38.19 140.94 39.86Q141.83 41.54 143.4 42.51Q144.96 43.48 146.96 43.48Q148.36 43.48 149.55 43.13Q150.74 42.78 151.74 42.08Q152.74 41.37 153.6 40.35L158.25 46.02Q156.41 48.34 153.14 49.69Q149.88 51.04 146.15 51.04ZM169.69 42.08 166.51 35.6 179.9 21.83H191.29ZM161.38 50.5V10.54H170.02V50.5ZM180.82 50.5 170.72 37.43 176.82 32.68 191.02 50.5ZM194.48 50.5V12.7H202.69L222.51 39.7L220.72 39.43Q220.45 37.65 220.29 36.03Q220.13 34.41 220 32.84Q219.86 31.28 219.78 29.66Q219.7 28.04 219.67 26.15Q219.64 24.26 219.64 22.04V12.7H228.55V50.5H220.24L199.56 22.64L202.31 23.01Q202.58 25.61 202.77 27.41Q202.96 29.22 203.09 30.63Q203.23 32.03 203.28 33.17Q203.34 34.3 203.36 35.41Q203.39 36.51 203.39 37.86V50.5ZM249.18 51.04Q244.43 51.04 240.92 49.12Q237.41 47.21 235.47 43.89Q233.52 40.56 233.52 36.3Q233.52 33 234.6 30.25Q235.68 27.5 237.63 25.47Q239.57 23.45 242.24 22.34Q244.92 21.23 248.1 21.23Q251.13 21.23 253.64 22.31Q256.15 23.39 257.98 25.34Q259.82 27.28 260.79 29.93Q261.76 32.57 261.66 35.7L261.6 38.03H238.76L237.52 33.17H254.58L253.66 34.19V33.11Q253.56 31.76 252.83 30.71Q252.1 29.66 250.91 29.06Q249.72 28.47 248.21 28.47Q246.1 28.47 244.62 29.3Q243.13 30.14 242.38 31.73Q241.62 33.33 241.62 35.65Q241.62 38.03 242.62 39.78Q243.62 41.54 245.54 42.51Q247.45 43.48 250.1 43.48Q251.94 43.48 253.37 42.94Q254.8 42.4 256.47 41.1L260.52 46.83Q258.85 48.29 256.96 49.2Q255.07 50.12 253.1 50.58Q251.13 51.04 249.18 51.04ZM283.2 50.5 277.1 41.27 274.29 37.32 262.95 21.83H273.32L279.21 30.63L282.28 34.84L293.46 50.5ZM262.68 50.5 274.24 34.41 278.88 39.97 272.89 50.5ZM281.64 38.03 277.05 32.52 282.72 21.83H292.92ZM299.02 50.5V14.59H307.66V50.5ZM293.95 29.39V21.83H313.23V29.39Z" />
-      </svg>
-      <span>點名小幫手</span>
-    </h1>
-    <p class="subtitle">上課點名輔助工具：自動推薦「不繞同一區、不連同性別、不重複」的下一位</p>
+<div class="app">
+  <header>
+    <h1><svg class="logo" viewBox="0 0 314 64" role="img" aria-label="PickNext">
+      <path fill="currentColor" fill-rule="evenodd" d="M8 0H42a19.5 19.5 0 0 1 0 39H25V56a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8ZM42 9.5a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z" />
+      <circle cx="42" cy="54" r="10" fill="#ffd400" />
+      <path fill="currentColor" d="M84.75 50.5V12.7H101.06Q104.62 12.7 107.41 14.32Q110.19 15.94 111.83 18.75Q113.48 21.56 113.48 25.07Q113.48 28.74 111.83 31.63Q110.19 34.52 107.41 36.19Q104.62 37.86 101.06 37.86H93.93V50.5ZM93.77 29.82H99.76Q100.95 29.82 101.92 29.22Q102.9 28.63 103.49 27.6Q104.08 26.58 104.08 25.23Q104.08 23.82 103.49 22.85Q102.9 21.88 101.92 21.34Q100.95 20.8 99.76 20.8H93.77ZM118.45 50.5V21.83H127.09V50.5ZM122.77 16.16Q120.34 16.16 118.96 15Q117.58 13.83 117.58 11.67Q117.58 9.73 118.99 8.49Q120.39 7.25 122.77 7.25Q125.2 7.25 126.55 8.41Q127.9 9.57 127.9 11.67Q127.9 13.67 126.52 14.91Q125.14 16.16 122.77 16.16ZM146.15 51.04Q141.99 51.04 138.7 49.1Q135.4 47.15 133.49 43.78Q131.57 40.4 131.57 36.14Q131.57 31.87 133.49 28.5Q135.4 25.12 138.7 23.18Q141.99 21.23 146.15 21.23Q149.98 21.23 153.2 22.58Q156.41 23.93 158.3 26.36L153.6 31.98Q152.85 31.11 151.82 30.36Q150.79 29.6 149.55 29.17Q148.31 28.74 146.96 28.74Q144.91 28.74 143.34 29.68Q141.78 30.63 140.91 32.3Q140.05 33.98 140.05 36.14Q140.05 38.19 140.94 39.86Q141.83 41.54 143.4 42.51Q144.96 43.48 146.96 43.48Q148.36 43.48 149.55 43.13Q150.74 42.78 151.74 42.08Q152.74 41.37 153.6 40.35L158.25 46.02Q156.41 48.34 153.14 49.69Q149.88 51.04 146.15 51.04ZM169.69 42.08 166.51 35.6 179.9 21.83H191.29ZM161.38 50.5V10.54H170.02V50.5ZM180.82 50.5 170.72 37.43 176.82 32.68 191.02 50.5ZM194.48 50.5V12.7H202.69L222.51 39.7L220.72 39.43Q220.45 37.65 220.29 36.03Q220.13 34.41 220 32.84Q219.86 31.28 219.78 29.66Q219.7 28.04 219.67 26.15Q219.64 24.26 219.64 22.04V12.7H228.55V50.5H220.24L199.56 22.64L202.31 23.01Q202.58 25.61 202.77 27.41Q202.96 29.22 203.09 30.63Q203.23 32.03 203.28 33.17Q203.34 34.3 203.36 35.41Q203.39 36.51 203.39 37.86V50.5ZM249.18 51.04Q244.43 51.04 240.92 49.12Q237.41 47.21 235.47 43.89Q233.52 40.56 233.52 36.3Q233.52 33 234.6 30.25Q235.68 27.5 237.63 25.47Q239.57 23.45 242.24 22.34Q244.92 21.23 248.1 21.23Q251.13 21.23 253.64 22.31Q256.15 23.39 257.98 25.34Q259.82 27.28 260.79 29.93Q261.76 32.57 261.66 35.7L261.6 38.03H238.76L237.52 33.17H254.58L253.66 34.19V33.11Q253.56 31.76 252.83 30.71Q252.1 29.66 250.91 29.06Q249.72 28.47 248.21 28.47Q246.1 28.47 244.62 29.3Q243.13 30.14 242.38 31.73Q241.62 33.33 241.62 35.65Q241.62 38.03 242.62 39.78Q243.62 41.54 245.54 42.51Q247.45 43.48 250.1 43.48Q251.94 43.48 253.37 42.94Q254.8 42.4 256.47 41.1L260.52 46.83Q258.85 48.29 256.96 49.2Q255.07 50.12 253.1 50.58Q251.13 51.04 249.18 51.04ZM283.2 50.5 277.1 41.27 274.29 37.32 262.95 21.83H273.32L279.21 30.63L282.28 34.84L293.46 50.5ZM262.68 50.5 274.24 34.41 278.88 39.97 272.89 50.5ZM281.64 38.03 277.05 32.52 282.72 21.83H292.92ZM299.02 50.5V14.59H307.66V50.5ZM293.95 29.39V21.83H313.23V29.39Z" />
+    </svg></h1>
+    <button id="btnLog">記錄<b id="callCount"></b></button>
+    <button id="btnSettings">設定</button>
+    <button id="btnViewPhoto" hidden>看照片</button>
+    <button id="btnCancelEdit" hidden>取消</button>
+    <button id="btnFinishEdit" hidden>完成</button>
   </header>
+  <main id="map" class="map" aria-label="座位表"></main>
+  <section id="panel" class="panel" aria-label="建議人選"></section>
+</div>
+<p id="announce" class="sr-only" aria-live="polite"></p>
 
-  <nav class="tabs" id="tabs">
-    <button class="tab-btn active" data-tab="setup">1. 座位表設定</button>
-    <button class="tab-btn" data-tab="rollcall">2. 點名</button>
-    <button class="tab-btn" data-tab="settings">3. 設定 / 備份</button>
-  </nav>
+<dialog id="dlgLog" aria-label="記錄"><div class="sheet">
+  <div class="sheet-head"><h2>記錄</h2><button data-close>關閉</button></div>
+  <ol id="callHistory" class="log"></ol>
+  <button id="btnNewRound" class="btn">開始新一輪</button>
+</div></dialog>
 
-  <main>
-    <!-- ============ Step 1：座位表設定 ============ -->
-    <section id="tab-setup" class="tab-panel active">
-      <div class="card">
-        <h2>上傳座位表圖片</h2>
-        <p class="hint">上傳照片後可自動辨識姓名（僅供輔助，辨識率有限，請務必於下方逐一校正）。性別欄位需要手動設定，圖片顏色不會被拿來判斷性別。</p>
-        <div class="upload-row">
-          <input type="file" id="imageInput" accept="image/*" />
-          <button id="btnRecognize" class="btn" disabled>開始自動辨識</button>
-          <button id="btnLoadSample" class="btn btn-secondary">套用範例資料</button>
-        </div>
-        <p id="ocrEngineStatus" class="hint">OCR 引擎載入中…</p>
-        <div id="ocrProgress" class="ocr-progress" hidden>
-          <div class="progress-bar"><div id="ocrProgressFill" class="progress-fill"></div></div>
-          <span id="ocrProgressText"></span>
-        </div>
-        <p id="dividerHint" class="hint" hidden>
-          👉 拖曳下面兩條藍線，對齊照片中「左／中／右」三個座位區塊之間的分界，可以大幅提升辨識準確度。
-        </p>
-        <div class="preview-row">
-          <div id="previewWrap" class="preview-wrap" hidden>
-            <img id="imagePreview" alt="座位表預覽" />
-            <div id="dividerLine1" class="divider-line"></div>
-            <div id="dividerLine2" class="divider-line"></div>
-          </div>
-        </div>
-      </div>
+<dialog id="dlgSettings" aria-label="設定"><div class="sheet">
+  <div class="sheet-head"><h2>設定</h2><button data-close>關閉</button></div>
+  <div class="field"><label for="meSelect">我是</label><select id="meSelect"></select></div>
+  <div class="field"><strong>座位表</strong><div class="two">
+    <button id="btnUpload" class="btn">上傳照片</button>
+    <button id="btnEdit" class="btn">編輯座位</button>
+  </div></div>
+  <div class="field"><label for="rosterInput">名冊</label>
+    <textarea id="rosterInput" spellcheck="false" placeholder="王小明 男&#10;陳小美 女"></textarea>
+    <button id="btnSaveRoster" class="btn">儲存名冊</button>
+  </div>
+  <div class="field"><strong>備份</strong><div class="two">
+    <button id="btnExport" class="btn">匯出</button>
+    <button id="btnImport" class="btn">匯入</button>
+  </div><p id="importError" class="error" role="alert" hidden>這個檔案不是 PickNext 的備份，請選「匯出」存下的 JSON 檔。</p></div>
+  <button id="btnResetAll" class="btn danger">清除所有資料</button>
+</div></dialog>
 
-      <div class="card">
-        <div class="seat-editor-header">
-          <h2>座位表校正</h2>
-          <div class="seat-editor-header-actions">
-            <button id="btnApplyRoster" class="btn btn-secondary btn-small">📖 套用名冊校正</button>
-            <button id="btnAddSession" class="btn btn-secondary btn-small">＋ 新增區塊</button>
-          </div>
-        </div>
-        <p class="hint">每一個區塊（Session）代表圖片中一個倒三角形座位區。規則1（不能同區連續點名）就是以這裡的區塊分類為準，請確認分區正確。</p>
-        <div id="sessionEditors"></div>
-        <div class="setup-actions">
-          <button id="btnSaveSeating" class="btn btn-primary">儲存座位表並前往點名</button>
-        </div>
-      </div>
-    </section>
+<dialog id="dlgPhoto" aria-label="座位表照片"><div class="sheet">
+  <div class="sheet-head"><h2>座位表照片</h2><button data-close>關閉</button></div>
+  <p id="photoHint">把兩條線拖到左、中、右三區的分界。</p>
+  <div class="photo"><div id="photoWrap" class="photo-wrap">
+    <img id="photo" alt="上傳的座位表" />
+    <div class="divider" role="slider" tabindex="0" aria-label="左區與中區的分界" aria-valuemin="0" aria-valuemax="100"></div>
+    <div class="divider" role="slider" tabindex="0" aria-label="中區與右區的分界" aria-valuemin="0" aria-valuemax="100"></div>
+  </div></div>
+  <p id="photoError" class="error" role="alert" hidden></p>
+  <button id="btnRecognize" class="btn go">開始辨識</button>
+</div></dialog>
 
-    <!-- ============ Step 2：點名 ============ -->
-    <section id="tab-rollcall" class="tab-panel">
-      <div class="rollcall-topbar">
-        <span class="me-badge">🙋 我是：<strong id="meNameDisplay"></strong></span>
-        <div class="topbar-actions">
-          <button id="btnUndo" class="btn btn-secondary btn-small">↩️ 復原上一步</button>
-          <button id="btnClearLog" class="btn btn-danger btn-small">🗑️ 清除點名記錄</button>
-        </div>
-      </div>
+<input type="file" id="imageInput" accept="image/*" hidden />
+<input type="file" id="importInput" accept="application/json,.json" hidden />
 
-      <div class="card recommend-card" id="recommendCard">
-        <!-- 由 app.js 動態渲染 -->
-      </div>
-
-      <div class="card">
-        <h2>座位表（點擊座位＝記錄此人被點到）</h2>
-        <div id="seatingChart" class="seating-chart"></div>
-      </div>
-
-      <div class="card">
-        <h2>點名記錄</h2>
-        <ol id="callHistory" class="call-history"></ol>
-      </div>
-    </section>
-
-    <!-- ============ Step 3：設定 / 備份 ============ -->
-    <section id="tab-settings" class="tab-panel">
-      <div class="card">
-        <h2>我的身份</h2>
-        <label class="field">
-          我的姓名（用來在座位表上標示「我」）
-          <select id="meNameInput"></select>
-        </label>
-      </div>
-
-      <div class="card">
-        <h2>班級名冊（姓名＋性別，設定一次就好）</h2>
-        <p class="hint">
-          班上成員通常整學期不會變，先把名冊建好，之後每次上傳新照片，OCR 辨識到的姓名會自動比對名冊校正錯字、直接帶入性別，不用每次都手動設一次。
-          每行一位，格式：<code>姓名 性別</code>（性別可省略，例如「林欣學 女」或單純「林欣學」）。
-        </p>
-        <textarea id="rosterInput" class="roster-textarea" rows="6" placeholder="林欣學 女&#10;黃宥程 男&#10;張宇佑 男"></textarea>
-        <div class="roster-actions">
-          <button id="btnSaveRoster" class="btn btn-secondary">儲存名冊</button>
-          <span id="rosterStatus" class="hint"></span>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>資料備份</h2>
-        <p class="hint">所有資料只存在這台瀏覽器（localStorage）。建議上課前後都匯出一份 JSON 備份，換裝置或清除瀏覽器資料前也請先匯出。</p>
-        <div class="backup-row">
-          <button id="btnExport" class="btn btn-secondary">匯出 JSON</button>
-          <label class="btn btn-secondary file-btn">
-            匯入 JSON
-            <input type="file" id="importInput" accept="application/json" hidden />
-          </label>
-          <button id="btnResetAll" class="btn btn-danger">清除所有資料</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>點人規則</h2>
-        <ol class="rules-list">
-          <li>同一個座位表區塊（session）不能連續點兩次，點完一人後下一位要換到別的區塊。</li>
-          <li>不能連續點同一性別，下一位性別需與剛剛回答完的人不同。</li>
-          <li>已經被點過的人不能再被點第二次。</li>
-          <li>點名者必須在 3 秒內決定下一位——本工具會直接給建議人選＋注音，方便快速唸出。</li>
-        </ol>
-      </div>
-    </section>
-  </main>
-
-  <footer class="app-footer">
-    <p>資料僅儲存於本機瀏覽器，不會上傳到任何伺服器。</p>
-  </footer>
-
-  <!-- 姓名轉注音：pinyin-pro（UMD，掛在 window.pinyinPro，隨網站一起發布，不需要網路） -->
-  <script src="js/vendor/pinyin-pro.js"></script>
-
-  <!-- 座位表圖片 OCR：Tesseract.js（只有「設定座位表」步驟需要網路，點名當下完全不需要連網）
-       CDN 有時不穩，失敗時自動改用備援 CDN 重試一次 -->
-  <script>
-    (function loadTesseract(urls) {
-      if (!urls.length) {
-        window.__tesseractLoadFailed = true;
-        window.dispatchEvent(new Event("tesseract-load-failed"));
-        return;
-      }
-      const s = document.createElement("script");
-      s.src = urls[0];
-      s.onload = () => window.dispatchEvent(new Event("tesseract-ready"));
-      s.onerror = () => loadTesseract(urls.slice(1));
-      document.head.appendChild(s);
-    })([
-      "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js",
-      "https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js",
-    ]);
-  </script>
-
-  <!-- 手動輸入姓名時的自動完成清單，內容由 app.js 依班級名冊動態填入 -->
-  <datalist id="rosterNameList"></datalist>
-
-  <script type="module" src="js/app.js"></script>
+<!-- 姓名轉注音：pinyin-pro（掛在 window.pinyinPro，隨網站一起發布，不需要網路） -->
+<script src="js/vendor/pinyin-pro.js"></script>
+<script type="module" src="js/app.js"></script>
 </body>
 </html>
