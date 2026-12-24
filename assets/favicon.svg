@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>path{fill:#18258f}@media(prefers-color-scheme:dark){path{fill:#e3e7ff}}</style>
+  <path fill-rule="evenodd" d="M8 0H42a19.5 19.5 0 0 1 0 39H25V56a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8ZM42 9.5a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z"/>
+  <circle cx="42" cy="54" r="10" fill="#ffd400"/>
+</svg>

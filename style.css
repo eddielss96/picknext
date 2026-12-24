@@ -4,6 +4,7 @@
   --text: #1f2328;
   --text-muted: #6b7280;
   --border: #e2e2df;
+  --logo: #18258f;
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
   --danger: #dc2626;
@@ -27,6 +28,7 @@
     --text: #e8e8e6;
     --text-muted: #9ca3af;
     --border: #33353a;
+    --logo: #e3e7ff;
     --called-bg: #2b2d31;
     --candidate-bg: #103826;
     --unsure-bg: #3a2f10;
@@ -49,7 +51,17 @@ body {
   padding: 20px 16px 8px;
   text-align: center;
 }
-.app-header h1 { margin: 0 0 4px; font-size: 1.5rem; }
+.app-header h1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 14px;
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+  color: var(--logo);
+}
+.logo { display: block; height: 40px; width: auto; }
 .subtitle { margin: 0; color: var(--text-muted); font-size: 0.9rem; }
 
 .tabs {
